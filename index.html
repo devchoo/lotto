@@ -91,6 +91,20 @@
   .game-label { font-size: 0.78rem; color: #a0aec0; margin-bottom: 2px; }
   .game-item { margin-bottom: 18px; }
 
+  .history-trigger, .history-close, .history-more { border: 1px solid #c3ccef; border-radius: 20px; background: #fff; color: #434e96; padding: 6px 13px; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+  .history-sheet { position: fixed; inset: auto 0 0; margin: 0 auto; width: min(100%, 640px); max-width: none; max-height: 80vh; max-height: 80dvh; border: 0; border-radius: 20px 20px 0 0; color: #1a202c; }
+  .history-sheet[open] { display: flex; flex-direction: column; }
+  .history-sheet::backdrop { background: rgba(0,0,0,0.45); }
+  body:has(.history-sheet[open]) { overflow: hidden; }
+  .history-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 18px 10px; border-bottom: 1px solid #edf2f7; }
+  .history-header h2 { font-size: 1rem; }
+  .history-body { overflow-y: auto; overscroll-behavior: contain; padding: 0 18px calc(18px + env(safe-area-inset-bottom)); }
+  .history-row { list-style: none; margin-top: 12px; }
+  .history-row .draw-card { border: 1px solid #edf2f7; }
+  .draw-balls { display: grid; grid-template-columns: repeat(6, minmax(0, 38px)); justify-content: center; gap: clamp(3px, 1.5vw, 8px); margin-bottom: 12px; }
+  .draw-ball { width: 100%; aspect-ratio: 1; border-radius: 50%; color: #1a202c; display: inline-grid; place-items: center; font-weight: 800; font-size: 0.9rem; }
+  .history-more, #historyStatus { margin-top: 12px; }
+
   @keyframes shimmer {
     0% { background-position: -400px 0 }
     100% { background-position: 400px 0 }
@@ -121,9 +135,22 @@
   </div>
 </div>
 
-<div style="display:flex;justify-content:flex-end;margin-bottom:6px">
+<div style="display:flex;justify-content:flex-end;gap:6px;margin-bottom:6px">
+  <button type="button" class="history-trigger" id="historyTrigger" aria-haspopup="dialog" aria-controls="historySheet">이전 회차</button>
   <button onclick="openStats()" style="background:#667eea;color:#fff;border:none;border-radius:20px;padding:7px 16px;font-size:0.8rem;font-weight:600;cursor:pointer">📊 통계</button>
 </div>
+
+<dialog class="history-sheet" id="historySheet" aria-labelledby="historyTitle">
+  <div class="history-header">
+    <h2 id="historyTitle">이전 회차 당첨번호</h2>
+    <form method="dialog"><button class="history-close" autofocus>닫기</button></form>
+  </div>
+  <div class="history-body">
+    <p id="historyStatus" role="status" hidden></p>
+    <ul id="historyList"></ul>
+    <button type="button" class="history-more" id="historyMore" hidden>더 보기</button>
+  </div>
+</dialog>
 
 <!-- 데이터 범위 -->
 <div class="card">
@@ -276,6 +303,49 @@
 
 <script>
 let allDraws = [], fixedNums = new Set(), sortMode = 'num'
+
+let drawGaps = []
+
+function calculateDrawGaps(draws) {
+  const lastSeen = new Map()
+  return draws.map((draw, index) => draw.numbers.map(number => {
+    const gap = index - (lastSeen.get(number) ?? -1) - 1
+    lastSeen.set(number, index)
+    return gap
+  }))
+}
+
+function renderDrawCard(draw, gaps, isLatest = false) {
+    const nums = draw.numbers.map(Number)
+    const ballHtml = nums.map((n, i) => `<div style="display:flex;flex-direction:column;align-items:center;gap:2px">
+      <span class="draw-ball" style="background:${ballColor(n)}">${n}</span>
+      <span class="draw-gap" style="font-size:0.62rem;color:#596579">${gaps[i]}회째</span>
+    </div>`).join('')
+    const oddCnt = nums.filter(n=>n%2===1).length
+    const sumVal = nums.reduce((a,b)=>a+b,0)
+    const hasC = nums.slice().sort((a,b)=>a-b).some((n,i,arr)=>i>0&&n-arr[i-1]===1)
+    const dateStr = /^\d{8}$/.test(draw.ltRflYmd) ? String(draw.ltRflYmd).replace(/(\d{4})(\d{2})(\d{2})/,'$1.$2.$3') : ''
+    const gross = Number(draw.rnk1WnAmt).toLocaleString('ko-KR')
+    const tax = draw.rnk1WnAmt ? Math.floor(draw.rnk1WnAmt / 100000000 * 0.78) : null
+    return `<div class="draw-card" style="background:#fff;border-radius:16px;padding:18px;box-shadow:0 1px 4px rgba(0,0,0,0.08)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <span style="font-size:0.75rem;font-weight:700;color:#718096;text-transform:uppercase;letter-spacing:0.05em">${isLatest ? '최신 당첨번호' : '당첨번호'}</span>
+        <span style="font-size:0.75rem;color:#a0aec0">${Number(draw.round)}회 ${dateStr}</span>
+      </div>
+      <div class="draw-balls">${ballHtml}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:0.75rem;color:#718096;margin-bottom:${draw.rnk1WnNope != null ? '10px' : '0'}">
+        <span style="background:#f7fafc;padding:3px 8px;border-radius:8px">홀${oddCnt}:짝${6-oddCnt}</span>
+        <span style="background:#f7fafc;padding:3px 8px;border-radius:8px">${hasC ? '🔗연속있음' : '연속없음'}</span>
+        <span style="background:#f7fafc;padding:3px 8px;border-radius:8px">합계 <b style="color:#2d3748">${sumVal}</b></span>
+      </div>
+      ${draw.rnk1WnNope != null ? `<div style="border-top:1px solid #f0f4f8;padding-top:10px;display:flex;gap:12px;font-size:0.75rem;color:#718096;flex-wrap:wrap">
+        <span>1등 <b style="color:#2d3748">${Number(draw.rnk1WnNope)}명</b></span>
+        <span>총 당첨금 <b style="color:#2d3748">${Math.floor(draw.rnk1SumWnAmt/100000000).toLocaleString()}억</b></span>
+        <span>1인당 당첨금 <b style="color:#2d3748">${gross}원</b></span>
+        <span>1인당 세후 추정 <b style="color:#e53e3e">${tax}억</b></span>
+      </div>` : ''}
+    </div>`
+}
 
 function ballColor(n) {
   if (n <= 10) return '#f6ad55'
@@ -450,45 +520,14 @@ async function loadData() {
     const res = await fetch('./lotto_data.json?v=' + Date.now(), { cache: 'no-store' })
     allDraws = await res.json()
     allDraws.sort((a, b) => a.round - b.round)
-    const latest = allDraws[allDraws.length - 1]
-    const nums = latest.numbers
-    const colors = ['#f6ad55','#68d391','#63b3ed','#fc8181','#b794f4']
-    const ballHtml = nums.map(n => {
-      const col = n<=10?colors[0]:n<=20?colors[1]:n<=30?colors[2]:n<=40?colors[3]:colors[4]
-      // 미출현 횟수 계산
-      let lastIdx = -1
-      // 최신 회차 자신 제외하고 이전 회차에서 마지막 출현 찾기
-      allDraws.forEach((d,i) => { if(i < allDraws.length - 1 && d.numbers.includes(n)) lastIdx=i })
-      const gap = lastIdx < 0 ? allDraws.length - 1 : allDraws.length - 2 - lastIdx
-      return `<div style="display:flex;flex-direction:column;align-items:center;gap:2px">
-        <span style="width:38px;height:38px;border-radius:50%;background:${col};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:0.9rem">${n}</span>
-        <span style="font-size:0.62rem;color:#a0aec0">${gap}회째</span>
-      </div>`
-    }).join('')
-    const oddCnt = nums.filter(n=>n%2===1).length
-    const sumVal = nums.reduce((a,b)=>a+b,0)
-    const hasC = nums.slice().sort((a,b)=>a-b).some((n,i,arr)=>i>0&&n-arr[i-1]===1)
-    const dateStr = latest.ltRflYmd ? latest.ltRflYmd.replace(/(\d{4})(\d{2})(\d{2})/,'$1.$2.$3') : ''
-    const tax = latest.rnk1WnAmt ? Math.floor(latest.rnk1WnAmt / 100000000 * 0.78) : null
-    statusEl.innerHTML = `<div style="background:#fff;border-radius:16px;padding:18px;box-shadow:0 1px 4px rgba(0,0,0,0.08)">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-        <span style="font-size:0.75rem;font-weight:700;color:#718096;text-transform:uppercase;letter-spacing:0.05em">최신 당첨번호</span>
-        <span style="font-size:0.75rem;color:#a0aec0">${latest.round}회 ${dateStr}</span>
-      </div>
-      <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">${ballHtml}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:0.75rem;color:#718096;margin-bottom:${latest.rnk1WnNope != null ? '10px' : '0'}">
-        <span style="background:#f7fafc;padding:3px 8px;border-radius:8px">홀${oddCnt}:짝${6-oddCnt}</span>
-        <span style="background:#f7fafc;padding:3px 8px;border-radius:8px">${hasC ? '🔗연속있음' : '연속없음'}</span>
-        <span style="background:#f7fafc;padding:3px 8px;border-radius:8px">합계 <b style="color:#2d3748">${sumVal}</b></span>
-      </div>
-      ${latest.rnk1WnNope != null ? `<div style="border-top:1px solid #f0f4f8;padding-top:10px;display:flex;gap:12px;font-size:0.75rem;color:#718096;flex-wrap:wrap">
-        <span>1등 <b style="color:#2d3748">${latest.rnk1WnNope}명</b></span>
-        <span>총 당첨금 <b style="color:#2d3748">${Math.floor(latest.rnk1SumWnAmt/100000000).toLocaleString()}억</b></span>
-        <span>1인당 세후 <b style="color:#e53e3e">${tax}억</b></span>
-      </div>` : ''}
-    </div>`
+    drawGaps = calculateDrawGaps(allDraws)
+    const latestIndex = allDraws.length - 1
+    statusEl.innerHTML = renderDrawCard(allDraws[latestIndex], drawGaps[latestIndex], true)
+    if (historySheet.open) resetHistory()
   } catch (e) {
     statusEl.innerHTML = '<div style="text-align:center;padding:20px;color:#e53e3e">⚠️ 데이터 로드 실패.</div>'
+    historyLoadFailed = true
+    if (historySheet.open) resetHistory()
   }
 
   // 초기 체크박스 상태에 맞게 슬라이더 영역 표시
@@ -1028,6 +1067,48 @@ function generate() {
   document.getElementById('result').classList.add('show')
   document.getElementById('result').scrollIntoView({ behavior: 'smooth' })
 }
+
+const historySheet = document.getElementById('historySheet')
+const historyList = document.getElementById('historyList')
+const historyMore = document.getElementById('historyMore')
+const historyStatus = document.getElementById('historyStatus')
+let historyIndex = -1, historyLoadFailed = false
+
+function appendHistory() {
+  const end = Math.max(-1, historyIndex - 20)
+  const rows = document.createDocumentFragment()
+  for (; historyIndex > end; historyIndex--) {
+    const draw = allDraws[historyIndex]
+    const row = document.createElement('li')
+    row.className = 'history-row'
+    row.innerHTML = renderDrawCard(draw, drawGaps[historyIndex])
+    rows.append(row)
+  }
+  historyList.append(rows)
+  historyMore.hidden = historyIndex < 0
+}
+
+function resetHistory() {
+  historyIndex = allDraws.length - 2
+  historyList.replaceChildren()
+  historySheet.querySelector('.history-body').scrollTop = 0
+  historyStatus.hidden = historyIndex >= 0
+  historyStatus.textContent = historyLoadFailed ? '당첨 데이터를 불러오지 못했습니다.' :
+    allDraws.length ? '표시할 이전 회차가 없습니다.' : '당첨 데이터를 불러오는 중입니다.'
+  appendHistory()
+}
+
+document.getElementById('historyTrigger').addEventListener('click', () => {
+  resetHistory()
+  historySheet.showModal()
+})
+historyMore.addEventListener('click', appendHistory)
+historySheet.addEventListener('click', (event) => {
+  if (event.target !== historySheet) return
+  const bounds = historySheet.getBoundingClientRect()
+  if (event.clientY < bounds.top || event.clientY > bounds.bottom ||
+      event.clientX < bounds.left || event.clientX > bounds.right) historySheet.close()
+})
 
 loadData()
 </script>
